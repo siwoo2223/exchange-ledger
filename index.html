@@ -297,7 +297,10 @@ function calc(e) {
   // 손님이 페소를 파는 거래(sell)는 방향이 반대라서 부호를 뒤집는다.
   const gross = (e.dir === 'sell' ? -1 : 1) * (exchanged - srcTotal);  // 차액
   const net   = gross - (e.cut || 0);                                    // 우수리를 뗀 순차익
-  return { exchanged, srcAmount, srcTotal, gross, net, matched: srcAmount === e.amount };
+  // 페소 환산은 계산기와 같이 높은 쪽 레이트로 나눈다.
+  const phpRate = Math.max(e.rate, ...e.sources.map(x => x.rate));
+  return { exchanged, srcAmount, srcTotal, gross, net, phpRate, netPHP: net / phpRate, cutPHP: (e.cut || 0) / phpRate,
+           matched: srcAmount === e.amount };
 }
 
 // 저장 전에 입력을 검사한다. 문제가 있으면 { block: true/false, message } 를 돌려준다.
@@ -461,10 +464,10 @@ function deleteEntry(id) {
 function renderList() {
   const month = $('list-month').value;
   const rows = entries.filter(e => !month || e.date.startsWith(month));
-  let sum = { amount: 0, gross: 0, cut: 0, net: 0 };
+  let sum = { amount: 0, gross: 0, cut: 0, net: 0, netPHP: 0 };
   const body = rows.map(e => {
     const c = calc(e);
-    sum.amount += e.amount; sum.gross += c.gross; sum.cut += e.cut || 0; sum.net += c.net;
+    sum.amount += e.amount; sum.gross += c.gross; sum.cut += e.cut || 0; sum.net += c.net; sum.netPHP += c.netPHP;
     const srcText = e.sources.map(s => `${s.name} ${fmtR(s.rate)} × ${fmt(s.amount)}`).join('<br>');
     return `<tr data-id="${e.id}" style="cursor:pointer">
       <td class="l">${e.date.slice(5).replace('-', '/')}</td>
@@ -472,15 +475,15 @@ function renderList() {
       <td>${fmt(e.amount)}</td><td>${fmtR(e.rate)}</td><td>${fmt(c.exchanged)}</td>
       <td class="l">${srcText}</td>
       <td class="${c.matched ? 'ok' : 'bad'}">${c.matched ? '✓' : '✕'}</td>
-      <td>${fmt(c.gross)}</td><td>${e.cut ? fmt(e.cut) : ''}</td><td class="${c.net >= 0 ? 'ok' : 'bad'}">${fmt(c.net)}</td>
+      <td>${fmt(c.gross)}</td><td>${e.cut ? fmt(e.cut) : ''}</td><td class="${c.net >= 0 ? 'ok' : 'bad'}">${fmt(c.net)}</td><td>${fmt(c.netPHP)}</td>
       <td><button class="btn del" data-del="${e.id}">삭제</button></td></tr>`;
   }).join('');
   $('list-table').innerHTML = `
     <thead><tr><th class="l">날짜</th><th class="l">메모</th><th>환전금액</th><th>레이트</th><th>환전</th>
-      <th class="l">보낸곳 (환율 × 요청액)</th><th>검산</th><th>차액</th><th>우수리</th><th>순차익</th><th></th></tr></thead>
-    <tbody>${body || '<tr><td colspan="11" class="l">기록이 없어요.</td></tr>'}</tbody>
+      <th class="l">보낸곳 (환율 × 요청액)</th><th>검산</th><th>차액</th><th>우수리</th><th>순차익</th><th>순차익(₱)</th><th></th></tr></thead>
+    <tbody>${body || '<tr><td colspan="12" class="l">기록이 없어요.</td></tr>'}</tbody>
     <tfoot><tr><td class="l" colspan="2">합계 ${rows.length}건</td><td>${fmt(sum.amount)}</td><td></td><td></td><td></td><td></td>
-      <td>${fmt(sum.gross)}</td><td>${fmt(sum.cut)}</td><td>${fmt(sum.net)}</td><td></td></tr></tfoot>`;
+      <td>${fmt(sum.gross)}</td><td>${fmt(sum.cut)}</td><td>${fmt(sum.net)}</td><td>${fmt(sum.netPHP)}</td><td></td></tr></tfoot>`;
   $('list-table').querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = ev => {
     if (ev.target.dataset.del) return;
     editEntry(Number(tr.dataset.id));
@@ -495,15 +498,16 @@ function renderList() {
     const src = e.sources.map(s => `${s.name} ${fmtR(s.rate)} × ${fmt(s.amount)}`).join('<br>');
     return `<div class="rec">
       <div class="rec-top"><b>${e.date.slice(5).replace('-', '/')} ${e.memo ? '· ' + e.memo : ''}</b>
-        <b class="${c.net >= 0 ? 'ok' : 'bad'}">${fmt(c.net)}</b></div>
+        <b class="${c.net >= 0 ? 'ok' : 'bad'}">₩ ${fmt(c.net)}</b></div>
+      <div class="rec-line"><span>순차익 (페소)</span><span class="${c.net >= 0 ? 'ok' : 'bad'}">₱ ${fmt(c.netPHP)}</span></div>
       <div class="rec-line"><span>${e.dir === 'sell' ? '페소→원화' : '원화→페소'}</span><span>₱ ${fmt(e.amount)} × ${fmtR(e.rate)}</span></div>
       <div class="rec-line"><span>보낸곳</span><span>${src}</span></div>
-      ${e.cut ? `<div class="rec-line"><span>우수리</span><span>${fmt(e.cut)}</span></div>` : ''}
+      ${e.cut ? `<div class="rec-line"><span>우수리</span><span>₩ ${fmt(e.cut)} · ₱ ${fmt(c.cutPHP)}</span></div>` : ''}
       <div class="rec-actions">
         <button class="btn" data-edit="${e.id}">수정</button>
         <button class="btn del" data-cdel="${e.id}">삭제</button>
       </div></div>`;
-  }).join('') + `<div class="rec-sum"><span>합계 ${rows.length}건</span><span>${fmt(sum.net)}</span></div>`
+  }).join('') + `<div class="rec-sum"><span>합계 ${rows.length}건</span><span>₩ ${fmt(sum.net)} · ₱ ${fmt(sum.netPHP)}</span></div>`
     : '<p class="hint">기록이 없어요.</p>';
   $('list-cards').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editEntry(Number(b.dataset.edit)));
   $('list-cards').querySelectorAll('[data-cdel]').forEach(b => b.onclick = () => {
@@ -514,13 +518,13 @@ $('list-month').oninput = renderList;
 
 // ---------- 장부 ----------
 function renderLedger() {
-  let t = { n: 0, amount: 0, gross: 0, cut: 0, net: 0 };
+  let t = { n: 0, amount: 0, gross: 0, cut: 0, net: 0, netPHP: 0 };
   const months = {}, sources = {};
   entries.forEach(e => {
     const c = calc(e), m = e.date.slice(0, 7);
-    t.n++; t.amount += e.amount; t.gross += c.gross; t.cut += e.cut || 0; t.net += c.net;
-    months[m] ??= { n: 0, amount: 0, gross: 0, cut: 0, net: 0 };
-    Object.assign(months[m], { n: months[m].n + 1, amount: months[m].amount + e.amount, gross: months[m].gross + c.gross, cut: months[m].cut + (e.cut || 0), net: months[m].net + c.net });
+    t.n++; t.amount += e.amount; t.gross += c.gross; t.cut += e.cut || 0; t.net += c.net; t.netPHP += c.netPHP;
+    months[m] ??= { n: 0, amount: 0, gross: 0, cut: 0, net: 0, netPHP: 0 };
+    Object.assign(months[m], { n: months[m].n + 1, amount: months[m].amount + e.amount, gross: months[m].gross + c.gross, cut: months[m].cut + (e.cut || 0), net: months[m].net + c.net, netPHP: months[m].netPHP + c.netPHP });
     e.sources.forEach(s => {
       sources[s.name] ??= { n: 0, amount: 0, total: 0 };
       sources[s.name].n++; sources[s.name].amount += s.amount; sources[s.name].total += s.amount * s.rate;
@@ -532,13 +536,14 @@ function renderLedger() {
     <div class="box">환전금액 합계<b>${fmt(t.amount)}</b></div>
     <div class="box">차액 합계<b>${fmt(t.gross)}</b></div>
     <div class="box">우수리 합계<b>${fmt(t.cut)}</b></div>
-    <div class="box">순차익 합계<b class="ok">${fmt(t.net)}</b></div>`;
+    <div class="box">순차익 합계<b class="ok">${fmt(t.net)}</b></div>
+    <div class="box">순차익 합계 (페소)<b class="ok">₱ ${fmt(t.netPHP)}</b></div>`;
 
   let run = 0;
   $('month-table').innerHTML = `
-    <thead><tr><th class="l">월</th><th>건수</th><th>환전금액</th><th>차액</th><th>우수리</th><th>순차익</th><th>누적 순차익</th></tr></thead>
+    <thead><tr><th class="l">월</th><th>건수</th><th>환전금액</th><th>차액</th><th>우수리</th><th>순차익</th><th>순차익(₱)</th><th>누적 순차익</th></tr></thead>
     <tbody>${Object.keys(months).sort().map(m => { const x = months[m]; run += x.net;
-      return `<tr><td class="l">${m}</td><td>${x.n}</td><td>${fmt(x.amount)}</td><td>${fmt(x.gross)}</td><td>${fmt(x.cut)}</td><td>${fmt(x.net)}</td><td>${fmt(run)}</td></tr>`; }).join('')}</tbody>`;
+      return `<tr><td class="l">${m}</td><td>${x.n}</td><td>${fmt(x.amount)}</td><td>${fmt(x.gross)}</td><td>${fmt(x.cut)}</td><td>${fmt(x.net)}</td><td>${fmt(x.netPHP)}</td><td>${fmt(run)}</td></tr>`; }).join('')}</tbody>`;
 
   $('source-table').innerHTML = `
     <thead><tr><th class="l">보낸곳</th><th>건수</th><th>요청액 합계</th><th>송금액 합계</th><th>평균 환율</th></tr></thead>
