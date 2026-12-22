@@ -603,6 +603,18 @@ resetForm();
 renderQuote();
 showTab('calc');
 
+// ---------- 한 번에 연결하는 링크 ----------
+// 주소 뒤 #url=...&key=... 로 열면 연결 정보를 저장하고 주소창에서 지운다.
+// # 뒤 내용은 서버(GitHub)로 보내지지 않는다.
+(() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('url') && h.get('key')) {
+    syncConf = { url: h.get('url'), key: h.get('key') };
+    localStorage.setItem(SYNC_KEY, JSON.stringify(syncConf));
+    history.replaceState(null, '', location.pathname);
+  }
+})();
+
 // ---------- 구글 시트 연결 화면 ----------
 if (syncConf) { $('s-url').value = syncConf.url; $('s-key').value = syncConf.key; }
 $('s-connect').onclick = async () => {

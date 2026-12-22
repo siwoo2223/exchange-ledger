@@ -30,9 +30,14 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
+// 시트가 날짜 글자를 날짜 값으로 바꿔 저장하므로, 읽을 때 다시 yyyy-MM-dd 글자로 돌린다.
+function dateText_(v) {
+  return (v && typeof v.getTime === 'function') ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(v);
+}
+
 function rowToEntry_(r) {
   return {
-    id: Number(r[0]), date: String(r[1]), memo: String(r[2] || ''), dir: r[3] === '페소→원화' ? 'sell' : 'buy',
+    id: Number(r[0]), date: dateText_(r[1]), memo: String(r[2] || ''), dir: r[3] === '페소→원화' ? 'sell' : 'buy',
     amount: Number(r[4]), rate: Number(r[5]), cut: Number(r[6] || 0), sources: JSON.parse(r[11] || '[]'),
   };
 }
@@ -42,7 +47,8 @@ function entryToRow_(e) {
   const srcTotal = e.sources.reduce((s, x) => s + x.amount * x.rate, 0);
   const gross = (e.dir === 'sell' ? -1 : 1) * (exchanged - srcTotal);
   const srcText = e.sources.map(s => `${s.name} ${s.rate} × ${s.amount}`).join(' / ');
-  return [e.id, e.date, e.memo || '', e.dir === 'sell' ? '페소→원화' : '원화→페소', e.amount, e.rate, e.cut || 0,
+  // 날짜 앞에 ' 를 붙여 시트가 날짜 값으로 바꾸지 않고 글자 그대로 두게 한다.
+  return [e.id, "'" + e.date, e.memo || '', e.dir === 'sell' ? '페소→원화' : '원화→페소', e.amount, e.rate, e.cut || 0,
           srcText, Math.round(gross), Math.round(gross - (e.cut || 0)), new Date(), JSON.stringify(e.sources)];
 }
 
