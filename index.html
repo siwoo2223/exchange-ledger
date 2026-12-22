@@ -58,7 +58,20 @@
   .hidden { display:none; }
   .toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--card2); border:1px solid var(--line); padding:10px 16px; border-radius:20px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
   .toast.show { opacity:1; }
-  @media (max-width:640px) { .src { grid-template-columns:1fr 1fr; } }
+  .rec { background:var(--card2); border-radius:12px; padding:14px; margin-bottom:10px; }
+  .rec-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .rec-top b { font-size:17px; }
+  .rec-line { display:flex; justify-content:space-between; font-size:14px; color:var(--sub); margin-top:6px; gap:8px; }
+  .rec-line span:last-child { color:var(--text); text-align:right; }
+  .rec-actions { display:flex; gap:8px; margin-top:12px; }
+  .rec-actions .btn { flex:1; padding:10px; }
+  .rec-sum { display:flex; justify-content:space-between; font-weight:700; padding:12px 4px 4px; }
+  #list-cards { display:none; }
+  @media (max-width:640px) {
+    .src { grid-template-columns:1fr 1fr; }
+    #list-table-wrap { display:none; }
+    #list-cards { display:block; }
+  }
 </style>
 </head>
 <body>
@@ -124,6 +137,7 @@
       <div class="row-actions">
         <button class="btn main" id="save">저장</button>
         <button class="btn" id="reset">새로 쓰기</button>
+        <button class="btn del hidden" id="delete-entry">이 거래 삭제</button>
       </div>
     </div>
   </section>
@@ -135,8 +149,9 @@
       <div class="grid" style="margin-bottom:14px">
         <div><label>월 선택</label><input type="month" id="list-month"></div>
       </div>
-      <div class="scroll"><table id="list-table"></table></div>
-      <p class="hint">행을 누르면 수정할 수 있어요.</p>
+      <div class="scroll" id="list-table-wrap"><table id="list-table"></table></div>
+      <div id="list-cards"></div>
+      <p class="hint">수정을 누르면 내용을 고칠 수 있어요. 삭제한 기록은 구글 시트에서도 지워져요.</p>
     </div>
   </section>
 
@@ -346,6 +361,7 @@ function readForm() {
     amount: num($('f-amount').value),
     rate: num($('f-rate').value),
     cut: num($('f-cut').value),
+    dir: (editingId && entries.find(x => x.id === editingId)?.dir) || 'buy',
     sources: [...document.querySelectorAll('#sources .src')]
       .map(r => ({ name: r.querySelector('.s-name').value.trim(), rate: num(r.querySelector('.s-rate').value), amount: num(r.querySelector('.s-amount').value) }))
       .filter(s => s.name || s.amount),
@@ -377,6 +393,7 @@ function resetForm() {
   $('sources').innerHTML = '';
   addSourceRow();
   $('save').textContent = '저장';
+  $('delete-entry').classList.add('hidden');
   preview();
 }
 
@@ -392,11 +409,15 @@ function editEntry(id) {
   $('sources').innerHTML = '';
   e.sources.forEach(addSourceRow);
   $('save').textContent = '수정 저장';
+  $('delete-entry').classList.remove('hidden');
   showTab('input');
   preview();
 }
 
 $('add-src').onclick = () => addSourceRow();
+$('delete-entry').onclick = () => {
+  if (editingId && deleteEntry(editingId)) { resetForm(); showTab('list'); }
+};
 $('reset').onclick = resetForm;
 ['f-amount', 'f-rate', 'f-cut', 'f-date'].forEach(id => $(id).oninput = preview);
 
@@ -416,6 +437,19 @@ $('save').onclick = () => {
   resetForm();
   showTab('list');
 };
+
+// ---------- 삭제 ----------
+// 이 기기에서 지우고, 구글 시트에도 지우라고 보낸다.
+function deleteEntry(id) {
+  const e = entries.find(x => x.id === id);
+  if (!e) return false;
+  if (!confirm(`${e.date} · ${fmt(e.amount)}페소 거래를 삭제할까요?\n구글 시트에서도 지워져요.`)) return false;
+  entries = entries.filter(x => x.id !== id);
+  persist();
+  queue({ action: 'delete', id });
+  toast('삭제했어요');
+  return true;
+}
 
 // ---------- 거래 기록 ----------
 function renderList() {
@@ -446,11 +480,28 @@ function renderList() {
     editEntry(Number(tr.dataset.id));
   });
   $('list-table').querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-    const e = entries.find(x => x.id === Number(b.dataset.del));
-    if (!confirm(`${e.date} ${fmt(e.amount)} 거래를 삭제할까요?`)) return;
-    entries = entries.filter(x => x !== e);
-    persist(); renderList();
-    queue({ action: 'delete', id: e.id });
+    if (deleteEntry(Number(b.dataset.del))) renderList();
+  });
+
+  // 휴대폰용 카드 목록 (최근 거래가 위로)
+  $('list-cards').innerHTML = rows.length ? [...rows].reverse().map(e => {
+    const c = calc(e);
+    const src = e.sources.map(s => `${s.name} ${fmtR(s.rate)} × ${fmt(s.amount)}`).join('<br>');
+    return `<div class="rec">
+      <div class="rec-top"><b>${e.date.slice(5).replace('-', '/')} ${e.memo ? '· ' + e.memo : ''}</b>
+        <b class="${c.net >= 0 ? 'ok' : 'bad'}">${fmt(c.net)}</b></div>
+      <div class="rec-line"><span>${e.dir === 'sell' ? '페소→원화' : '원화→페소'}</span><span>₱ ${fmt(e.amount)} × ${fmtR(e.rate)}</span></div>
+      <div class="rec-line"><span>보낸곳</span><span>${src}</span></div>
+      ${e.cut ? `<div class="rec-line"><span>우수리</span><span>${fmt(e.cut)}</span></div>` : ''}
+      <div class="rec-actions">
+        <button class="btn" data-edit="${e.id}">수정</button>
+        <button class="btn del" data-cdel="${e.id}">삭제</button>
+      </div></div>`;
+  }).join('') + `<div class="rec-sum"><span>합계 ${rows.length}건</span><span>${fmt(sum.net)}</span></div>`
+    : '<p class="hint">기록이 없어요.</p>';
+  $('list-cards').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editEntry(Number(b.dataset.edit)));
+  $('list-cards').querySelectorAll('[data-cdel]').forEach(b => b.onclick = () => {
+    if (deleteEntry(Number(b.dataset.cdel))) renderList();
   });
 }
 $('list-month').oninput = renderList;
