@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>환전 장부</title>
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="환전장부">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root { --bg:#0f1115; --card:#181b21; --card2:#20242c; --line:#2a2f38; --text:#e8eaed; --sub:#9aa3ad; --main:#4c8dff; --plus:#3ddc84; --minus:#ff6b6b; --gold:#ffd166; color-scheme:dark; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:-apple-system,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; background:var(--bg); color:var(--text); font-size:16px; padding-bottom:76px; }
+  header { padding:16px 18px 6px; }
+  header h1 { font-size:20px; margin:0; }
+  nav { position:fixed; left:0; right:0; bottom:0; z-index:10; display:flex; background:var(--card); border-top:1px solid var(--line); padding:6px 6px calc(6px + env(safe-area-inset-bottom)); }
+  nav button { flex:1; border:0; background:none; padding:10px 4px; border-radius:10px; font-size:14px; cursor:pointer; color:var(--sub); }
+  nav button.on { background:var(--card2); color:var(--main); font-weight:700; }
+  main { max-width:760px; margin:0 auto; padding:10px 14px 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; }
+  .card h2 { font-size:16px; margin:0 0 12px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; }
+  label { display:block; font-size:13px; color:var(--sub); margin-bottom:5px; }
+  input { width:100%; padding:12px; background:var(--card2); color:var(--text); border:1px solid var(--line); border-radius:10px; font-size:16px; }
+  input:focus { outline:none; border-color:var(--main); }
+  input.num { text-align:right; }
+  input.big { font-size:24px; font-weight:700; padding:14px; }
+  .src { display:grid; grid-template-columns:2fr 1fr 1.5fr 1.5fr auto; gap:8px; align-items:end; margin-bottom:8px; }
+  .src .calc { padding:12px 6px; text-align:right; color:var(--sub); }
+  .btn { border:1px solid var(--line); background:var(--card2); color:var(--text); padding:12px 16px; border-radius:10px; cursor:pointer; font-size:15px; }
+  .btn.main { background:var(--main); border-color:var(--main); color:#fff; font-weight:700; }
+  .btn.del { color:var(--minus); }
+  .seg { display:flex; background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:3px; }
+  .seg button { flex:1; border:0; background:none; color:var(--sub); padding:10px; border-radius:8px; font-size:15px; cursor:pointer; }
+  .seg button.on { background:var(--main); color:#fff; font-weight:700; }
+  .summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:14px; }
+  .box { background:var(--card2); border-radius:12px; padding:12px; }
+  .box b { display:block; font-size:18px; margin-top:4px; }
+  .result { display:flex; justify-content:space-between; align-items:baseline; padding:13px 2px; border-bottom:1px solid var(--line); gap:10px; }
+  .result:last-child { border-bottom:0; }
+  .result span { color:var(--sub); font-size:14px; }
+  .result b { font-size:20px; text-align:right; }
+  .result.hero b { font-size:26px; color:var(--gold); }
+  .ok { color:var(--plus); } .bad { color:var(--minus); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { padding:10px 8px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  th { color:var(--sub); font-weight:600; background:var(--card2); }
+  td.l, th.l { text-align:left; }
+  tfoot td { font-weight:700; background:var(--card2); }
+  .scroll { overflow-x:auto; }
+  .row-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
+  .row-actions .btn { flex:1; }
+  .hint { font-size:13px; color:var(--sub); margin-top:8px; }
+  .hidden { display:none; }
+  .toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--card2); border:1px solid var(--line); padding:10px 16px; border-radius:20px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  .toast.show { opacity:1; }
+  @media (max-width:640px) { .src { grid-template-columns:1fr 1fr; } }
+</style>
+</head>
+<body>
+<header><h1>💱 환전 계산 · 장부</h1></header>
+<nav>
+  <button data-tab="calc" class="on">계산기</button>
+  <button data-tab="input">상세 입력</button>
+  <button data-tab="list">기록</button>
+  <button data-tab="ledger">장부</button>
+</nav>
+<div class="toast" id="toast"></div>
+
+<main>
+  <!-- 계산기 -->
+  <section id="tab-calc">
+    <div class="card">
+      <div class="grid">
+        <div><label>에이전시 레이트 (1페소 = ?원)</label><input class="num" id="c-agency" inputmode="decimal" value="21.3"></div>
+        <div><label>손님 레이트 (1페소 = ?원)</label><input class="num" id="c-cust" inputmode="decimal" value="21.5"></div>
+      </div>
+      <div style="margin-top:14px">
+        <label>환전 금액</label>
+        <div class="seg" id="c-unit">
+          <button data-unit="php" class="on">페소 ₱</button>
+          <button data-unit="krw">원화 ₩</button>
+        </div>
+        <input class="num money big" id="c-amount" inputmode="numeric" placeholder="0" style="margin-top:8px">
+      </div>
+    </div>
+
+    <div class="card" id="c-result"></div>
+
+    <div class="card">
+      <div class="grid">
+        <div><label>에이전시 이름 (장부용)</label><input id="c-agency-name" placeholder="예: A에이전시"></div>
+        <div><label>고객 / 메모</label><input id="c-memo" placeholder="선택"></div>
+      </div>
+      <div class="row-actions">
+        <button class="btn" id="c-copy">결과 복사</button>
+        <button class="btn main" id="c-save">장부에 저장</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 거래 입력 -->
+  <section id="tab-input" class="hidden">
+    <div class="card">
+      <h2 id="form-title">새 거래</h2>
+      <div class="grid">
+        <div><label>날짜</label><input type="date" id="f-date"></div>
+        <div><label>고객 / 메모</label><input id="f-memo" placeholder="선택"></div>
+        <div><label>환전금액</label><input class="num money" id="f-amount" inputmode="numeric"></div>
+        <div><label>레이트 (고객)</label><input class="num" id="f-rate" inputmode="decimal" value="21.5"></div>
+        <div><label>우수리 (뗀 금액)</label><input class="num money" id="f-cut" inputmode="numeric" value="0"></div>
+      </div>
+
+      <h2 style="margin-top:20px">보낸곳 (돈을 구한 곳)</h2>
+      <div id="sources"></div>
+      <button class="btn" id="add-src">+ 보낸곳 추가</button>
+
+      <div class="summary" id="preview"></div>
+
+      <div class="row-actions">
+        <button class="btn main" id="save">저장</button>
+        <button class="btn" id="reset">새로 쓰기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 거래 기록 -->
+  <section id="tab-list" class="hidden">
+    <div class="card">
+      <h2>거래 기록</h2>
+      <div class="grid" style="margin-bottom:14px">
+        <div><label>월 선택</label><input type="month" id="list-month"></div>
+      </div>
+      <div class="scroll"><table id="list-table"></table></div>
+      <p class="hint">행을 누르면 수정할 수 있어요.</p>
+    </div>
+  </section>
+
+  <!-- 장부 -->
+  <section id="tab-ledger" class="hidden">
+    <div class="card">
+      <h2>전체 요약</h2>
+      <div class="summary" id="total-summary"></div>
+    </div>
+    <div class="card">
+      <h2>월별 장부</h2>
+      <div class="scroll"><table id="month-table"></table></div>
+    </div>
+    <div class="card">
+      <h2>보낸곳별 합계</h2>
+      <div class="scroll"><table id="source-table"></table></div>
+    </div>
+    <div class="card">
+      <h2>백업</h2>
+      <div class="row-actions" style="margin-top:0">
+        <button class="btn" id="export-csv">엑셀(CSV)로 내보내기</button>
+        <button class="btn" id="export-json">백업 파일 저장</button>
+        <label class="btn" style="margin:0;color:inherit">백업 불러오기<input type="file" id="import-json" accept=".json" hidden></label>
+      </div>
+      <p class="hint">기록은 이 컴퓨터의 이 브라우저에만 저장돼요. 브라우저 기록을 지우면 사라지니 백업 파일을 자주 저장하세요.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const KEY = 'exchange-ledger-v1';
+
+// ---------- 데이터 ----------
+const SEED = [];
+
+function load() {
+  const raw = localStorage.getItem(KEY);
+  if (raw) {
+    const data = JSON.parse(raw);
+    // 처음 넣은 12/22 예시 거래에 우수리 185,000이 잘못 들어가 있던 것을 0으로 고친다.
+    // (185,000은 커미션 186,047페소에서 우수리를 뗀 값이지, 순차익에서 뺄 금액이 아니었다.)
+    const seed3 = data.find(e => e.id === 3 && e.date === '2026-12-22' && e.cut === 185000);
+    if (seed3) { seed3.cut = 0; localStorage.setItem(KEY, JSON.stringify(data)); }
+    return data;
+  }
+  localStorage.setItem(KEY, JSON.stringify(SEED));
+  return structuredClone(SEED);
+}
+function persist() { localStorage.setItem(KEY, JSON.stringify(entries)); }
+let entries = load();
+let editingId = null;
+
+// ---------- 계산 ----------
+// 한 거래의 숫자를 모두 계산한다.
+function calc(e) {
+  const exchanged = e.amount * e.rate;                                   // 고객 쪽 금액
+  const srcAmount = e.sources.reduce((s, x) => s + x.amount, 0);         // 보낸곳 요청액 합계
+  const srcTotal  = e.sources.reduce((s, x) => s + x.amount * x.rate, 0); // 보낸곳 송금액 합계
+  // 손님이 페소를 파는 거래(sell)는 방향이 반대라서 부호를 뒤집는다.
+  const gross = (e.dir === 'sell' ? -1 : 1) * (exchanged - srcTotal);  // 차액
+  const net   = gross - (e.cut || 0);                                    // 우수리를 뗀 순차익
+  return { exchanged, srcAmount, srcTotal, gross, net, matched: srcAmount === e.amount };
+}
+
+// 저장 전에 입력을 검사한다. 문제가 있으면 { block: true/false, message } 를 돌려준다.
+function validateEntry(e, c) {
+  if (!e.date) return { block: true, message: '날짜를 넣어 주세요.' };
+  if (!(e.amount > 0) || !(e.rate > 0)) return { block: true, message: '환전금액과 레이트를 넣어 주세요.' };
+  if (e.sources.length === 0) return { block: true, message: '보낸곳을 하나 이상 넣어 주세요.' };
+
+  // TODO(human): 보낸곳 요청액 합계(c.srcAmount)가 환전금액(e.amount)과 다를 때 어떻게 할지 정하기.
+  //   - 저장을 막을지(block: true), 경고만 하고 저장할지(block: false) 정한다.
+  //   - 아래 한 줄은 임시로 "경고만" 하는 방식이다.
+  if (!c.matched) return { block: false, message: '보낸곳 요청액 합계가 환전금액과 달라요. 그래도 저장할까요?' };
+
+  return null;
+}
+
+// ---------- 표시 도우미 ----------
+const fmt  = n => Math.round(n).toLocaleString('ko-KR');
+const fmtR = n => Number(n).toFixed(2);
+const num  = v => Number(String(v).replace(/,/g, '')) || 0;
+const $ = id => document.getElementById(id);
+
+// 금액 칸(class="money")은 타이핑하는 동안 콤마를 넣는다.
+// 콤마가 늘거나 줄어도 커서가 같은 숫자 뒤에 남도록, 커서 앞의 숫자 개수를 기억했다가 다시 맞춘다.
+function formatMoneyInput(el) {
+  const before = el.value.slice(0, el.selectionStart).replace(/[^\d]/g, '').length;
+  const digits = el.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+  el.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+  let pos = 0, seen = 0;
+  while (pos < el.value.length && seen < before) { if (/\d/.test(el.value[pos])) seen++; pos++; }
+  el.setSelectionRange(pos, pos);
+}
+// 캡처 단계에서 먼저 콤마를 넣어서, 뒤따르는 계산(preview)이 정리된 값을 읽게 한다.
+document.addEventListener('input', ev => {
+  if (ev.target.classList?.contains('money')) formatMoneyInput(ev.target);
+}, true);
+
+// ---------- 탭 ----------
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(name) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  ['calc', 'input', 'list', 'ledger'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
+  if (name === 'list') renderList();
+  if (name === 'ledger') renderLedger();
+}
+
+// ---------- 입력 폼 ----------
+function addSourceRow(s = { name: '', rate: '', amount: '' }) {
+  const row = document.createElement('div');
+  row.className = 'src';
+  row.innerHTML = `
+    <div><label>보낸곳</label><input class="s-name" value="${s.name}"></div>
+    <div><label>환율</label><input class="num s-rate" inputmode="decimal" value="${s.rate}"></div>
+    <div><label>요청액</label><input class="num money s-amount" inputmode="numeric" value="${s.amount === '' ? '' : fmt(s.amount)}"></div>
+    <div><label>송금액</label><div class="calc s-total">-</div></div>
+    <button class="btn del" title="삭제">✕</button>`;
+  row.querySelector('.del').onclick = () => { row.remove(); preview(); };
+  row.querySelectorAll('input').forEach(i => i.oninput = preview);
+  $('sources').appendChild(row);
+}
+
+function readForm() {
+  return {
+    id: editingId ?? Date.now(),
+    date: $('f-date').value,
+    memo: $('f-memo').value.trim(),
+    amount: num($('f-amount').value),
+    rate: num($('f-rate').value),
+    cut: num($('f-cut').value),
+    sources: [...document.querySelectorAll('#sources .src')]
+      .map(r => ({ name: r.querySelector('.s-name').value.trim(), rate: num(r.querySelector('.s-rate').value), amount: num(r.querySelector('.s-amount').value) }))
+      .filter(s => s.name || s.amount),
+  };
+}
+
+function preview() {
+  const e = readForm();
+  document.querySelectorAll('#sources .src').forEach(r => {
+    const t = num(r.querySelector('.s-amount').value) * num(r.querySelector('.s-rate').value);
+    r.querySelector('.s-total').textContent = t ? fmt(t) : '-';
+  });
+  const c = calc(e);
+  $('preview').innerHTML = `
+    <div class="box">환전 (고객)<b>${fmt(c.exchanged)}</b></div>
+    <div class="box">송금 합계 (보낸곳)<b>${fmt(c.srcTotal)}</b></div>
+    <div class="box">요청액 검산<b class="${c.matched ? 'ok' : 'bad'}">${c.matched ? '✓ 맞음' : '✕ ' + fmt(c.srcAmount - e.amount) + ' 차이'}</b></div>
+    <div class="box">차액<b>${fmt(c.gross)}</b></div>
+    <div class="box">순차익 (우수리 뺀)<b class="${c.net >= 0 ? 'ok' : 'bad'}">${fmt(c.net)}</b></div>`;
+}
+
+function resetForm() {
+  editingId = null;
+  $('form-title').textContent = '새 거래';
+  $('f-date').value = new Date().toISOString().slice(0, 10);
+  $('f-memo').value = '';
+  $('f-amount').value = '';
+  $('f-cut').value = '0';
+  $('sources').innerHTML = '';
+  addSourceRow();
+  $('save').textContent = '저장';
+  preview();
+}
+
+function editEntry(id) {
+  const e = entries.find(x => x.id === id);
+  editingId = id;
+  $('form-title').textContent = `거래 수정 (${e.date})`;
+  $('f-date').value = e.date;
+  $('f-memo').value = e.memo || '';
+  $('f-amount').value = fmt(e.amount);
+  $('f-rate').value = e.rate;
+  $('f-cut').value = fmt(e.cut || 0);
+  $('sources').innerHTML = '';
+  e.sources.forEach(addSourceRow);
+  $('save').textContent = '수정 저장';
+  showTab('input');
+  preview();
+}
+
+$('add-src').onclick = () => addSourceRow();
+$('reset').onclick = resetForm;
+['f-amount', 'f-rate', 'f-cut', 'f-date'].forEach(id => $(id).oninput = preview);
+
+$('save').onclick = () => {
+  const e = readForm();
+  const c = calc(e);
+  const problem = validateEntry(e, c);
+  if (problem) {
+    if (problem.block) { alert(problem.message); return; }
+    if (!confirm(problem.message)) return;
+  }
+  const i = entries.findIndex(x => x.id === e.id);
+  if (i >= 0) entries[i] = e; else entries.push(e);
+  entries.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  persist();
+  resetForm();
+  showTab('list');
+};
+
+// ---------- 거래 기록 ----------
+function renderList() {
+  const month = $('list-month').value;
+  const rows = entries.filter(e => !month || e.date.startsWith(month));
+  let sum = { amount: 0, gross: 0, cut: 0, net: 0 };
+  const body = rows.map(e => {
+    const c = calc(e);
+    sum.amount += e.amount; sum.gross += c.gross; sum.cut += e.cut || 0; sum.net += c.net;
+    const srcText = e.sources.map(s => `${s.name} ${fmtR(s.rate)} × ${fmt(s.amount)}`).join('<br>');
+    return `<tr data-id="${e.id}" style="cursor:pointer">
+      <td class="l">${e.date.slice(5).replace('-', '/')}</td>
+      <td class="l">${e.memo || ''}</td>
+      <td>${fmt(e.amount)}</td><td>${fmtR(e.rate)}</td><td>${fmt(c.exchanged)}</td>
+      <td class="l">${srcText}</td>
+      <td class="${c.matched ? 'ok' : 'bad'}">${c.matched ? '✓' : '✕'}</td>
+      <td>${fmt(c.gross)}</td><td>${e.cut ? fmt(e.cut) : ''}</td><td class="${c.net >= 0 ? 'ok' : 'bad'}">${fmt(c.net)}</td>
+      <td><button class="btn del" data-del="${e.id}">삭제</button></td></tr>`;
+  }).join('');
+  $('list-table').innerHTML = `
+    <thead><tr><th class="l">날짜</th><th class="l">메모</th><th>환전금액</th><th>레이트</th><th>환전</th>
+      <th class="l">보낸곳 (환율 × 요청액)</th><th>검산</th><th>차액</th><th>우수리</th><th>순차익</th><th></th></tr></thead>
+    <tbody>${body || '<tr><td colspan="11" class="l">기록이 없어요.</td></tr>'}</tbody>
+    <tfoot><tr><td class="l" colspan="2">합계 ${rows.length}건</td><td>${fmt(sum.amount)}</td><td></td><td></td><td></td><td></td>
+      <td>${fmt(sum.gross)}</td><td>${fmt(sum.cut)}</td><td>${fmt(sum.net)}</td><td></td></tr></tfoot>`;
+  $('list-table').querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = ev => {
+    if (ev.target.dataset.del) return;
+    editEntry(Number(tr.dataset.id));
+  });
+  $('list-table').querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    const e = entries.find(x => x.id === Number(b.dataset.del));
+    if (!confirm(`${e.date} ${fmt(e.amount)} 거래를 삭제할까요?`)) return;
+    entries = entries.filter(x => x !== e);
+    persist(); renderList();
+  });
+}
+$('list-month').oninput = renderList;
+
+// ---------- 장부 ----------
+function renderLedger() {
+  let t = { n: 0, amount: 0, gross: 0, cut: 0, net: 0 };
+  const months = {}, sources = {};
+  entries.forEach(e => {
+    const c = calc(e), m = e.date.slice(0, 7);
+    t.n++; t.amount += e.amount; t.gross += c.gross; t.cut += e.cut || 0; t.net += c.net;
+    months[m] ??= { n: 0, amount: 0, gross: 0, cut: 0, net: 0 };
+    Object.assign(months[m], { n: months[m].n + 1, amount: months[m].amount + e.amount, gross: months[m].gross + c.gross, cut: months[m].cut + (e.cut || 0), net: months[m].net + c.net });
+    e.sources.forEach(s => {
+      sources[s.name] ??= { n: 0, amount: 0, total: 0 };
+      sources[s.name].n++; sources[s.name].amount += s.amount; sources[s.name].total += s.amount * s.rate;
+    });
+  });
+
+  $('total-summary').innerHTML = `
+    <div class="box">거래 수<b>${t.n}건</b></div>
+    <div class="box">환전금액 합계<b>${fmt(t.amount)}</b></div>
+    <div class="box">차액 합계<b>${fmt(t.gross)}</b></div>
+    <div class="box">우수리 합계<b>${fmt(t.cut)}</b></div>
+    <div class="box">순차익 합계<b class="ok">${fmt(t.net)}</b></div>`;
+
+  let run = 0;
+  $('month-table').innerHTML = `
+    <thead><tr><th class="l">월</th><th>건수</th><th>환전금액</th><th>차액</th><th>우수리</th><th>순차익</th><th>누적 순차익</th></tr></thead>
+    <tbody>${Object.keys(months).sort().map(m => { const x = months[m]; run += x.net;
+      return `<tr><td class="l">${m}</td><td>${x.n}</td><td>${fmt(x.amount)}</td><td>${fmt(x.gross)}</td><td>${fmt(x.cut)}</td><td>${fmt(x.net)}</td><td>${fmt(run)}</td></tr>`; }).join('')}</tbody>`;
+
+  $('source-table').innerHTML = `
+    <thead><tr><th class="l">보낸곳</th><th>건수</th><th>요청액 합계</th><th>송금액 합계</th><th>평균 환율</th></tr></thead>
+    <tbody>${Object.entries(sources).sort((a, b) => b[1].amount - a[1].amount).map(([name, x]) =>
+      `<tr><td class="l">${name}</td><td>${x.n}</td><td>${fmt(x.amount)}</td><td>${fmt(x.total)}</td><td>${fmtR(x.total / x.amount)}</td></tr>`).join('')}</tbody>`;
+}
+
+// ---------- 백업 ----------
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+}
+$('export-csv').onclick = () => {
+  const head = ['날짜', '메모', '환전금액', '레이트', '환전', '보낸곳', '보낸곳 환율', '요청액', '송금액', '차액', '우수리', '순차익'];
+  const lines = [head];
+  entries.forEach(e => {
+    const c = calc(e);
+    e.sources.forEach((s, i) => lines.push([
+      e.date, e.memo || '', i ? '' : e.amount, i ? '' : e.rate, i ? '' : Math.round(c.exchanged),
+      s.name, s.rate, s.amount, Math.round(s.amount * s.rate),
+      i ? '' : Math.round(c.gross), i ? '' : (e.cut || 0), i ? '' : Math.round(c.net)]));
+  });
+  const csv = '\uFEFF' + lines.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  download(`환전장부-${new Date().toISOString().slice(0, 10)}.csv`, csv, 'text/csv');
+};
+$('export-json').onclick = () =>
+  download(`환전장부-백업-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(entries, null, 2), 'application/json');
+$('import-json').onchange = async ev => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data)) throw new Error();
+    if (!confirm(`백업의 ${data.length}건으로 지금 기록(${entries.length}건)을 바꿀까요?`)) return;
+    entries = data; persist(); renderLedger();
+  } catch { alert('백업 파일을 읽지 못했어요.'); }
+  ev.target.value = '';
+};
+
+// ---------- 계산기 ----------
+// 레이트는 모두 "1페소 = ?원" 기준.
+// 손님은 원화를 내고 페소를 받는다. 커미션 = 페소 × (손님 레이트 − 에이전시 레이트).
+let calcUnit = 'php';
+function quote() {
+  const agency = num($('c-agency').value), cust = num($('c-cust').value), amount = num($('c-amount').value);
+  if (!(agency > 0 && cust > 0 && amount > 0)) return null;
+  // 레이트 크기로 거래 방향을 정한다.
+  //  손님 레이트 > 에이전시 레이트 → 손님이 원화를 내고 페소를 받는다 (buy)
+  //  손님 레이트 < 에이전시 레이트 → 손님이 페소를 내고 원화를 받는다 (sell)
+  const dir = cust >= agency ? 'buy' : 'sell';
+  // 원화로 넣으면 페소로 바꾼다. 페소 소수점은 버린다.
+  const php = calcUnit === 'php' ? amount : Math.floor(amount / cust);
+  const custKRW   = php * cust;     // 손님 쪽 원화
+  const agencyKRW = php * agency;   // 에이전시 쪽 원화
+  const commKRW   = Math.abs(custKRW - agencyKRW);
+  // 커미션을 페소로 바꿀 때는 높은 쪽 레이트로 나눈다 (시트 P열: 4,000,000 ÷ 21.5 = 186,047).
+  const commPHP   = commKRW / Math.max(cust, agency);
+  return { dir, agency, cust, amount, php, custKRW, agencyKRW, commKRW, commPHP };
+}
+
+function renderQuote() {
+  const q = quote();
+  if (!q) { $('c-result').innerHTML = '<p class="hint" style="margin:0">레이트 2개와 환전 금액을 넣으면 바로 계산돼요.</p>'; return; }
+  const krwInput = calcUnit === 'krw';
+  const buy = q.dir === 'buy';
+  $('c-result').innerHTML = `
+    <div class="result"><span>거래 방향</span><b style="font-size:16px">${buy ? '손님 원화 → 페소' : '손님 페소 → 원화'}</b></div>
+    <div class="result ${krwInput ? 'hero' : ''}"><span>${buy ? '손님이 받는 페소' : '손님이 내는 페소'}</span><b>₱ ${fmt(q.php)}</b></div>
+    <div class="result ${krwInput ? '' : 'hero'}"><span>${buy ? '손님이 내는 원화' : '손님이 받는 원화'}</span><b>₩ ${fmt(q.custKRW)}</b></div>
+    <div class="result"><span>${buy ? '에이전시에 보낼 원화' : '에이전시에서 받을 원화'}</span><b>₩ ${fmt(q.agencyKRW)}</b></div>
+    <div class="result"><span>커미션 (원화)</span><b class="ok">₩ ${fmt(q.commKRW)}</b></div>
+    <div class="result"><span>커미션 (페소)</span><b class="ok">₱ ${fmt(q.commPHP)}</b></div>
+    <div class="result"><span>레이트 차이</span><b>${Math.abs(q.cust - q.agency).toFixed(2)}원 / 1페소</b></div>
+    ${krwInput && q.amount !== q.custKRW ? `<p class="hint">페소 소수점을 버려서 원화가 입력값과 ${fmt(Math.abs(q.amount - q.custKRW))}원 달라요.</p>` : ''}`;
+}
+
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+$('c-unit').querySelectorAll('button').forEach(b => b.onclick = () => {
+  calcUnit = b.dataset.unit;
+  $('c-unit').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  renderQuote();
+});
+['c-agency', 'c-cust', 'c-amount'].forEach(id => $(id).oninput = renderQuote);
+
+$('c-copy').onclick = async () => {
+  const q = quote();
+  if (!q) return toast('먼저 금액을 넣어 주세요');
+  const text = q.dir === 'buy'
+    ? `[환전 안내]\n레이트: 1페소 = ${q.cust}원\n받으실 금액: ₱${fmt(q.php)}\n보내실 금액: ₩${fmt(q.custKRW)}`
+    : `[환전 안내]\n레이트: 1페소 = ${q.cust}원\n보내실 금액: ₱${fmt(q.php)}\n받으실 금액: ₩${fmt(q.custKRW)}`;
+  try { await navigator.clipboard.writeText(text); toast('손님 안내문을 복사했어요'); }
+  catch { prompt('아래 내용을 복사하세요', text); }
+};
+
+$('c-save').onclick = () => {
+  const q = quote();
+  if (!q) return toast('먼저 금액을 넣어 주세요');
+  entries.push({
+    id: Date.now(), date: new Date().toISOString().slice(0, 10), memo: $('c-memo').value.trim(),
+    amount: q.php, rate: q.cust, cut: 0, dir: q.dir,
+    sources: [{ name: $('c-agency-name').value.trim() || '에이전시', rate: q.agency, amount: q.php }],
+  });
+  entries.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  persist();
+  $('c-amount').value = ''; $('c-memo').value = '';
+  renderQuote();
+  toast('장부에 저장했어요');
+};
+
+resetForm();
+renderQuote();
+showTab('calc');
+
+// 인터넷이 없어도 열리도록 한 번 연 뒤에는 휴대폰에 저장해 둔다.
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
