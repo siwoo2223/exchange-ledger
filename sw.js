@@ -1,6 +1,6 @@
 // 페이지 파일만 휴대폰에 저장해 두고, 인터넷이 되면 새 버전으로 바꾼다.
 // 구글 시트 요청(다른 주소)과 POST는 건드리지 않는다. 오래된 장부를 보여 주지 않기 위해서다.
-const CACHE = 'exchange-ledger-v5';
+const CACHE = 'exchange-ledger-v6';
 const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

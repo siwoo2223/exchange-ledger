@@ -104,6 +104,12 @@
 
     <div class="card" id="c-result"></div>
 
+    <div class="card" id="c-recv-card" style="display:none">
+      <label>실제 받는 커미션 (페소) · 뒷자리 뗀 금액</label>
+      <input class="num money big" id="c-recv" inputmode="numeric" placeholder="0">
+      <div id="c-recv-info" style="margin-top:6px"></div>
+    </div>
+
     <div class="card">
       <div class="grid">
         <div><label>에이전시 이름 (장부용)</label><input id="c-agency-name" placeholder="예: A에이전시"></div>
@@ -611,6 +617,30 @@ function renderQuote() {
     ${krwInput && q.amount !== q.custKRW ? `<p class="hint">페소 소수점을 버려서 원화가 입력값과 ${fmt(Math.abs(q.amount - q.custKRW))}원 달라요.</p>` : ''}`;
 }
 
+// ---------- 받는 커미션 (뒷자리 떼기) ----------
+// 바닥 룰: 페소 커미션의 뒷자리는 뗀다. 기본값은 1,000페소 단위로 내림.
+// 직접 고치면 그 값을 쓴다. 우수리(뗀 금액)는 원화로 바꿔 장부의 '우수리'에 넣는다.
+const RECV_UNIT = 1000;
+function recvInfo(q) {
+  const recvPHP = num($('c-recv').value);
+  const rate = Math.max(q.cust, q.agency);
+  const cutPHP = q.commPHP - recvPHP;
+  const cutKRW = Math.round(cutPHP * rate);
+  return { recvPHP, cutPHP, cutKRW, recvKRW: q.commKRW - cutKRW };
+}
+function renderRecv(resetDefault) {
+  const q = quote();
+  $('c-recv-card').style.display = q ? '' : 'none';
+  if (!q) return;
+  if (resetDefault) $('c-recv').value = fmt(Math.floor(q.commPHP / RECV_UNIT) * RECV_UNIT);
+  const r = recvInfo(q);
+  $('c-recv-info').innerHTML = `
+    <div class="result"><span>받는 커미션 (원화 환산)</span><b class="ok">₩ ${fmt(r.recvKRW)}</b></div>
+    <div class="result"><span>뗀 금액 (우수리)</span><b>₱ ${fmt(r.cutPHP)} · ₩ ${fmt(r.cutKRW)}</b></div>
+    ${r.recvPHP > q.commPHP ? '<p class="hint bad">계산된 커미션보다 많아요. 금액을 확인해 주세요.</p>' : ''}`;
+}
+$('c-recv').addEventListener('input', () => renderRecv(false));
+
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('show'), 1800);
@@ -619,9 +649,9 @@ function toast(msg) {
 $('c-unit').querySelectorAll('button').forEach(b => b.onclick = () => {
   calcUnit = b.dataset.unit;
   $('c-unit').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-  renderQuote();
+  renderQuote(); renderRecv(true);
 });
-['c-agency', 'c-cust', 'c-amount'].forEach(id => $(id).oninput = renderQuote);
+['c-agency', 'c-cust', 'c-amount'].forEach(id => $(id).oninput = () => { renderQuote(); renderRecv(true); });
 
 $('c-copy').onclick = async () => {
   const q = quote();
@@ -638,7 +668,7 @@ $('c-save').onclick = () => {
   if (!q) return toast('먼저 금액을 넣어 주세요');
   const entry = {
     id: Date.now(), date: new Date().toISOString().slice(0, 10), memo: $('c-memo').value.trim(),
-    amount: q.php, rate: q.cust, cut: 0, dir: q.dir,
+    amount: q.php, rate: q.cust, cut: Math.max(0, recvInfo(q).cutKRW), dir: q.dir,
     sources: [{ name: $('c-agency-name').value.trim() || '에이전시', rate: q.agency, amount: q.php }],
   };
   entries.push(entry);
@@ -646,12 +676,12 @@ $('c-save').onclick = () => {
   entries.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   persist();
   $('c-amount').value = ''; $('c-memo').value = '';
-  renderQuote();
+  renderQuote(); renderRecv(true);
   toast('장부에 저장했어요');
 };
 
 resetForm();
-renderQuote();
+renderQuote(); renderRecv(true);
 showTab('calc');
 
 // ---------- 한 번에 연결하는 링크 ----------
