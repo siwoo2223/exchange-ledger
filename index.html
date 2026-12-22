@@ -62,7 +62,7 @@
 </style>
 </head>
 <body>
-<header><h1>💱 환전 계산 · 장부</h1></header>
+<header style="display:flex;justify-content:space-between;align-items:center"><h1>💱 환전 계산 · 장부</h1><span id="sync-status" class="hint" style="margin:0">로컬 저장</span></header>
 <nav>
   <button data-tab="calc" class="on">계산기</button>
   <button data-tab="input">상세 입력</button>
@@ -155,13 +155,25 @@
       <div class="scroll"><table id="source-table"></table></div>
     </div>
     <div class="card">
+      <h2>구글 시트 연결</h2>
+      <div class="grid">
+        <div><label>웹 앱 URL</label><input id="s-url" placeholder="https://script.google.com/macros/s/.../exec"></div>
+        <div><label>비밀번호</label><input id="s-key" type="password"></div>
+      </div>
+      <div class="row-actions">
+        <button class="btn main" id="s-connect">연결하기</button>
+        <button class="btn" id="s-disconnect">연결 끊기</button>
+      </div>
+      <p class="hint">연결하면 모든 기록이 구글 시트에 저장돼요. 휴대폰과 PC에서 같은 장부를 봐요. 인터넷이 끊겼을 때 저장한 기록은 다시 연결되면 자동으로 올라가요.</p>
+    </div>
+    <div class="card">
       <h2>백업</h2>
       <div class="row-actions" style="margin-top:0">
         <button class="btn" id="export-csv">엑셀(CSV)로 내보내기</button>
         <button class="btn" id="export-json">백업 파일 저장</button>
         <label class="btn" style="margin:0;color:inherit">백업 불러오기<input type="file" id="import-json" accept=".json" hidden></label>
       </div>
-      <p class="hint">기록은 이 컴퓨터의 이 브라우저에만 저장돼요. 브라우저 기록을 지우면 사라지니 백업 파일을 자주 저장하세요.</p>
+      <p class="hint">구글 시트에 연결하지 않으면 기록은 이 기기에만 저장돼요. 그때는 백업 파일을 자주 저장하세요.</p>
     </div>
   </section>
 </main>
@@ -187,6 +199,72 @@ function load() {
 }
 function persist() { localStorage.setItem(KEY, JSON.stringify(entries)); }
 let entries = load();
+
+// ---------- 구글 시트 동기화 ----------
+// 저장·삭제는 먼저 이 기기에 하고, 시트에 보낼 일을 대기열(pending)에 넣는다.
+// 인터넷이 되면 대기열을 순서대로 보내고, 그 뒤 시트의 전체 기록을 받아 이 기기를 맞춘다.
+const SYNC_KEY = 'exchange-ledger-sync', PENDING_KEY = 'exchange-ledger-pending';
+let syncConf = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null');   // { url, key }
+let pending  = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+const savePending = () => localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+
+function setStatus(text, good) {
+  const el = document.getElementById('sync-status');
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = good === true ? 'var(--plus)' : good === false ? 'var(--minus)' : 'var(--sub)';
+}
+
+async function apiGet(conf = syncConf) {
+  const r = await fetch(`${conf.url}?key=${encodeURIComponent(conf.key)}`);
+  const data = await r.json();
+  if (!data.ok) throw new Error(data.error || '읽기 실패');
+  return data.entries;
+}
+async function apiPost(op, conf = syncConf) {
+  // text/plain 으로 보내야 브라우저 사전 확인 없이 Apps Script에 바로 간다.
+  const r = await fetch(conf.url, { method: 'POST', body: JSON.stringify({ key: conf.key, ...op }) });
+  const data = await r.json();
+  if (!data.ok) throw new Error(data.error || '저장 실패');
+}
+
+let flushing = false;
+async function flush() {
+  if (!syncConf || flushing) return pending.length === 0;
+  flushing = true;
+  try {
+    while (pending.length) {
+      setStatus(`시트에 올리는 중… (${pending.length})`);
+      await apiPost(pending[0]);
+      pending.shift(); savePending();
+    }
+    setStatus('시트 저장됨 ✓', true);
+    return true;
+  } catch (err) {
+    setStatus(navigator.onLine ? `시트 오류: ${err.message}` : `오프라인 · 대기 ${pending.length}건`, false);
+    return false;
+  } finally { flushing = false; }
+}
+
+function queue(op) {
+  if (!syncConf) return;
+  pending.push(op); savePending(); flush();
+}
+
+async function pull() {
+  if (!syncConf) { setStatus('로컬 저장'); return; }
+  if (!(await flush())) return;          // 못 보낸 기록이 있으면 덮어쓰지 않는다
+  try {
+    setStatus('시트에서 불러오는 중…');
+    entries = (await apiGet()).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    persist();
+    const on = document.querySelector('nav button.on');
+    if (on && on.dataset.tab !== 'calc') showTab(on.dataset.tab);
+    setStatus(`시트 연결됨 · ${entries.length}건`, true);
+  } catch (err) {
+    setStatus(navigator.onLine ? `시트 오류: ${err.message}` : '오프라인 · 이 기기 기록 사용', false);
+  }
+}
 let editingId = null;
 
 // ---------- 계산 ----------
@@ -332,6 +410,7 @@ $('save').onclick = () => {
   }
   const i = entries.findIndex(x => x.id === e.id);
   if (i >= 0) entries[i] = e; else entries.push(e);
+  queue({ action: 'upsert', entry: e });
   entries.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   persist();
   resetForm();
@@ -371,6 +450,7 @@ function renderList() {
     if (!confirm(`${e.date} ${fmt(e.amount)} 거래를 삭제할까요?`)) return;
     entries = entries.filter(x => x !== e);
     persist(); renderList();
+    queue({ action: 'delete', id: e.id });
   });
 }
 $('list-month').oninput = renderList;
@@ -438,6 +518,7 @@ $('import-json').onchange = async ev => {
     if (!Array.isArray(data)) throw new Error();
     if (!confirm(`백업의 ${data.length}건으로 지금 기록(${entries.length}건)을 바꿀까요?`)) return;
     entries = data; persist(); renderLedger();
+    queue({ action: 'replaceAll', entries: data });
   } catch { alert('백업 파일을 읽지 못했어요.'); }
   ev.target.value = '';
 };
@@ -504,11 +585,13 @@ $('c-copy').onclick = async () => {
 $('c-save').onclick = () => {
   const q = quote();
   if (!q) return toast('먼저 금액을 넣어 주세요');
-  entries.push({
+  const entry = {
     id: Date.now(), date: new Date().toISOString().slice(0, 10), memo: $('c-memo').value.trim(),
     amount: q.php, rate: q.cust, cut: 0, dir: q.dir,
     sources: [{ name: $('c-agency-name').value.trim() || '에이전시', rate: q.agency, amount: q.php }],
-  });
+  };
+  entries.push(entry);
+  queue({ action: 'upsert', entry });
   entries.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   persist();
   $('c-amount').value = ''; $('c-memo').value = '';
@@ -519,6 +602,36 @@ $('c-save').onclick = () => {
 resetForm();
 renderQuote();
 showTab('calc');
+
+// ---------- 구글 시트 연결 화면 ----------
+if (syncConf) { $('s-url').value = syncConf.url; $('s-key').value = syncConf.key; }
+$('s-connect').onclick = async () => {
+  const conf = { url: $('s-url').value.trim(), key: $('s-key').value };
+  if (!conf.url.startsWith('https://script.google.com/')) return toast('웹 앱 URL을 확인해 주세요');
+  try {
+    setStatus('연결 확인 중…');
+    const remote = await apiGet(conf);
+    // 시트가 비어 있고 이 기기에 기록이 있으면, 처음 한 번 올린다.
+    if (remote.length === 0 && entries.length > 0 && confirm(`시트가 비어 있어요. 이 기기 기록 ${entries.length}건을 시트에 올릴까요?`)) {
+      await apiPost({ action: 'replaceAll', entries }, conf);
+    }
+    syncConf = conf; localStorage.setItem(SYNC_KEY, JSON.stringify(conf));
+    pending = []; savePending();
+    await pull();
+    toast('구글 시트에 연결했어요');
+  } catch (err) {
+    setStatus(`연결 실패: ${err.message}`, false);
+    toast('연결하지 못했어요. URL과 비밀번호를 확인해 주세요');
+  }
+};
+$('s-disconnect').onclick = () => {
+  if (!confirm('연결을 끊을까요? 기록은 이 기기와 시트에 그대로 남아요.')) return;
+  syncConf = null; localStorage.removeItem(SYNC_KEY);
+  setStatus('로컬 저장');
+};
+window.addEventListener('online', pull);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
+pull();
 
 // 인터넷이 없어도 열리도록 한 번 연 뒤에는 휴대폰에 저장해 둔다.
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
