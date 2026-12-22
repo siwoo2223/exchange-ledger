@@ -72,9 +72,25 @@
     #list-table-wrap { display:none; }
     #list-cards { display:block; }
   }
+  /* 잠금 화면 */
+  #lock { display:none; position:fixed; inset:0; background:var(--bg); z-index:100; align-items:center; justify-content:center; padding:24px; }
+  body.locked #lock { display:flex; }
+  body.locked > :not(#lock):not(script) { visibility:hidden; }
+  #lock .box { width:100%; max-width:340px; text-align:center; }
+  #lock h2 { margin:0 0 6px; font-size:22px; }
+  #lock input { text-align:center; font-size:20px; margin:18px 0 10px; }
+  #lock .btn { width:100%; }
+  #lock-err { min-height:20px; color:var(--minus); font-size:14px; margin-top:10px; }
 </style>
 </head>
-<body>
+<body class="locked">
+<div id="lock"><div class="box">
+  <h2>🔒 환전 장부</h2>
+  <p class="hint" style="margin:0">비밀번호를 넣어 주세요</p>
+  <input type="password" id="lock-pw" autocomplete="current-password" enterkeyhint="go">
+  <button class="btn main" id="lock-go">열기</button>
+  <div id="lock-err"></div>
+</div></div>
 <header style="display:flex;justify-content:space-between;align-items:center"><h1>💱 환전 계산 · 장부</h1><span id="sync-status" class="hint" style="margin:0">로컬 저장</span></header>
 <nav>
   <button data-tab="calc" class="on">계산기</button>
@@ -214,6 +230,51 @@
 </main>
 
 <script>
+// ---------- 잠금 ----------
+// 비밀번호는 코드에 넣지 않는다. PBKDF2로 만든 해시만 두고, 입력한 값을 같은 방법으로 바꿔 비교한다.
+// 앱을 떠난 지 1분이 지나면 다시 잠근다.
+const LOCK = { salt: '37d47c2da3f69392e46f39ca50de97b6', iter: 300000, hash: '015312b60ce56feeadabfe0df08be401542247bc2a52357ebdc1ec3588a1d582' };
+const LOCK_AFTER = 60 * 1000;
+const SEEN_KEY = 'exchange-ledger-seen';
+async function pwHash(pw) {
+  const hex = h => new Uint8Array(h.match(/../g).map(b => parseInt(b, 16)));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: hex(LOCK.salt), iterations: LOCK.iter }, key, 256);
+  return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+const isLocked = () => document.body.classList.contains('locked');
+const markSeen = () => { if (!isLocked()) localStorage.setItem(SEEN_KEY, String(Date.now())); };
+function lockNow() {
+  document.body.classList.add('locked');
+  document.getElementById('lock-pw').value = '';
+  document.getElementById('lock-err').textContent = '';
+}
+function checkLock() {
+  const seen = Number(localStorage.getItem(SEEN_KEY) || 0);
+  if (Date.now() - seen > LOCK_AFTER) lockNow();
+  else document.body.classList.remove('locked');
+}
+async function tryUnlock() {
+  const pw = document.getElementById('lock-pw').value;
+  if (!pw) return;
+  document.getElementById('lock-err').textContent = '확인 중…';
+  if (await pwHash(pw) === LOCK.hash) {
+    document.body.classList.remove('locked'); markSeen();
+    document.getElementById('lock-pw').value = '';
+    document.getElementById('lock-err').textContent = '';
+  } else {
+    document.getElementById('lock-err').textContent = '비밀번호가 맞지 않아요';
+    document.getElementById('lock-pw').select();
+  }
+}
+document.getElementById('lock-go').onclick = tryUnlock;
+document.getElementById('lock-pw').onkeydown = e => { if (e.key === 'Enter') tryUnlock(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) markSeen(); else checkLock(); });
+window.addEventListener('pagehide', markSeen);
+setInterval(markSeen, 10 * 1000);   // 앱이 강제로 꺼져도 마지막으로 본 시간이 남게
+checkLock();
+if (isLocked()) document.getElementById('lock-pw').focus();
+
 const KEY = 'exchange-ledger-v1';
 
 // ---------- 데이터 ----------
