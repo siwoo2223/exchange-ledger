@@ -1,6 +1,6 @@
 {
-  "name": "환전 장부",
-  "short_name": "환전장부",
+  "name": "가계부",
+  "short_name": "가계부",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0f1115",

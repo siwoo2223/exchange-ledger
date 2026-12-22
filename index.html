@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>환전 장부</title>
+<title>가계부</title>
 <meta name="theme-color" content="#0f1115">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="환전장부">
+<meta name="apple-mobile-web-app-title" content="가계부">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -85,13 +85,13 @@
 </head>
 <body class="locked">
 <div id="lock"><div class="box">
-  <h2>🔒 환전 장부</h2>
+  <h2>🔒 가계부</h2>
   <p class="hint" style="margin:0">비밀번호를 넣어 주세요</p>
   <input type="password" id="lock-pw" autocomplete="current-password" enterkeyhint="go">
   <button class="btn main" id="lock-go">열기</button>
   <div id="lock-err"></div>
 </div></div>
-<header style="display:flex;justify-content:space-between;align-items:center"><h1>💱 환전 계산 · 장부</h1><span id="sync-status" class="hint" style="margin:0">로컬 저장</span></header>
+<header style="display:flex;justify-content:space-between;align-items:center"><h1>💱 가계부</h1><span id="sync-status" class="hint" style="margin:0">로컬 저장</span></header>
 <nav>
   <button data-tab="calc" class="on">계산기</button>
   <button data-tab="input">상세 입력</button>
@@ -692,10 +692,10 @@ $('export-csv').onclick = () => {
       i ? '' : Math.round(c.gross), i ? '' : (e.cut || 0), i ? '' : Math.round(c.net)]));
   });
   const csv = '\uFEFF' + lines.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
-  download(`환전장부-${today()}.csv`, csv, 'text/csv');
+  download(`가계부-${today()}.csv`, csv, 'text/csv');
 };
 $('export-json').onclick = () =>
-  download(`환전장부-백업-${today()}.json`, JSON.stringify(entries, null, 2), 'application/json');
+  download(`가계부-백업-${today()}.json`, JSON.stringify(entries, null, 2), 'application/json');
 $('import-json').onchange = async ev => {
   const file = ev.target.files[0];
   if (!file) return;
