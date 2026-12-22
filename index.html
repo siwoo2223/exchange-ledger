@@ -168,6 +168,20 @@
       <div class="summary" id="total-summary"></div>
     </div>
     <div class="card">
+      <h2>정산</h2>
+      <div class="result hero"><span>남은 금액</span><b id="st-left">₱ 0</b></div>
+      <p class="hint" id="st-calc" style="margin-top:0"></p>
+      <div class="grid">
+        <div><label>누구</label><input id="st-name" placeholder="예: 영민"></div>
+        <div><label>얼마 (페소)</label><input class="num money" id="st-amount" inputmode="numeric" placeholder="0"></div>
+        <div><label>날짜</label><input type="date" id="st-date"></div>
+        <div><label>메모</label><input id="st-memo" placeholder="선택"></div>
+      </div>
+      <div class="row-actions"><button class="btn main" id="st-add">정산 넣기</button></div>
+      <div id="st-people" style="margin-top:14px"></div>
+      <div id="st-list" style="margin-top:10px"></div>
+    </div>
+    <div class="card">
       <h2>월별 장부</h2>
       <div class="scroll"><table id="month-table"></table></div>
     </div>
@@ -221,6 +235,11 @@ function load() {
 function persist() { localStorage.setItem(KEY, JSON.stringify(entries)); }
 let entries = load();
 
+// 정산: { id, date, name, amount(페소), memo }. 남은 금액 = 순차익(페소) 합계 − 정산 합계.
+const SETTLE_KEY = 'exchange-ledger-settle';
+let settlements = JSON.parse(localStorage.getItem(SETTLE_KEY) || '[]');
+const persistSettle = () => localStorage.setItem(SETTLE_KEY, JSON.stringify(settlements));
+
 // ---------- 구글 시트 동기화 ----------
 // 저장·삭제는 먼저 이 기기에 하고, 시트에 보낼 일을 대기열(pending)에 넣는다.
 // 인터넷이 되면 대기열을 순서대로 보내고, 그 뒤 시트의 전체 기록을 받아 이 기기를 맞춘다.
@@ -240,6 +259,7 @@ async function apiGet(conf = syncConf) {
   const r = await fetch(`${conf.url}?key=${encodeURIComponent(conf.key)}`);
   const data = await r.json();
   if (!data.ok) throw new Error(data.error || '읽기 실패');
+  apiGet.settlements = data.settlements;   // 정산 시트가 없는 옛 스크립트면 undefined
   return data.entries;
 }
 async function apiPost(op, conf = syncConf) {
@@ -279,6 +299,7 @@ async function pull() {
     setStatus('시트에서 불러오는 중…');
     entries = (await apiGet()).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
     persist();
+    if (Array.isArray(apiGet.settlements)) { settlements = apiGet.settlements; persistSettle(); }
     const on = document.querySelector('nav button.on');
     if (on && on.dataset.tab !== 'calc') showTab(on.dataset.tab);
     setStatus(`시트 연결됨 · ${entries.length}건`, true);
@@ -539,6 +560,8 @@ function renderLedger() {
     <div class="box">순차익 합계<b class="ok">${fmt(t.net)}</b></div>
     <div class="box">순차익 합계 (페소)<b class="ok">₱ ${fmt(t.netPHP)}</b></div>`;
 
+  renderSettle(t.netPHP);
+
   let run = 0;
   $('month-table').innerHTML = `
     <thead><tr><th class="l">월</th><th>건수</th><th>환전금액</th><th>차액</th><th>우수리</th><th>순차익</th><th>순차익(₱)</th><th>누적 순차익</th></tr></thead>
@@ -550,6 +573,44 @@ function renderLedger() {
     <tbody>${Object.entries(sources).sort((a, b) => b[1].amount - a[1].amount).map(([name, x]) =>
       `<tr><td class="l">${name}</td><td>${x.n}</td><td>${fmt(x.amount)}</td><td>${fmt(x.total)}</td><td>${fmtR(x.total / x.amount)}</td></tr>`).join('')}</tbody>`;
 }
+
+// ---------- 정산 ----------
+function renderSettle(totalPHP) {
+  const paid = settlements.reduce((s, x) => s + x.amount, 0);
+  const left = totalPHP - paid;
+  $('st-left').textContent = `₱ ${fmt(left)}`;
+  $('st-left').className = left >= 0 ? 'ok' : 'bad';
+  $('st-calc').textContent = `순차익 ₱ ${fmt(totalPHP)} − 정산 ₱ ${fmt(paid)}`;
+  // 사람별 합계
+  const people = {};
+  settlements.forEach(x => { people[x.name] = (people[x.name] || 0) + x.amount; });
+  $('st-people').innerHTML = Object.keys(people).length
+    ? Object.entries(people).sort((a, b) => b[1] - a[1]).map(([n, a]) =>
+        `<div class="rec-line"><span>${n}</span><span>₱ ${fmt(a)}</span></div>`).join('') : '';
+  // 정산 내역 (최근이 위로)
+  const list = [...settlements].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  $('st-list').innerHTML = list.length ? list.map(x => `
+    <div class="rec"><div class="rec-top"><b>${x.date.slice(5).replace('-', '/')} · ${x.name}</b><b>₱ ${fmt(x.amount)}</b></div>
+      ${x.memo ? `<div class="rec-line"><span>메모</span><span>${x.memo}</span></div>` : ''}
+      <div class="rec-actions"><button class="btn del" data-sdel="${x.id}">삭제</button></div></div>`).join('')
+    : '<p class="hint">아직 정산 내역이 없어요.</p>';
+  $('st-list').querySelectorAll('[data-sdel]').forEach(b => b.onclick = () => {
+    const x = settlements.find(y => y.id === Number(b.dataset.sdel));
+    if (!x || !confirm(`${x.date} · ${x.name} ₱${fmt(x.amount)} 정산을 삭제할까요?`)) return;
+    settlements = settlements.filter(y => y !== x);
+    persistSettle(); queue({ action: 'settleDelete', id: x.id }); renderLedger(); toast('삭제했어요');
+  });
+}
+$('st-date').value = new Date().toISOString().slice(0, 10);
+$('st-add').onclick = () => {
+  const x = { id: Date.now(), date: $('st-date').value, name: $('st-name').value.trim(),
+              amount: num($('st-amount').value), memo: $('st-memo').value.trim() };
+  if (!x.name || !(x.amount > 0) || !x.date) return toast('누구, 얼마, 날짜를 넣어 주세요');
+  settlements.push(x);
+  persistSettle(); queue({ action: 'settleUpsert', settle: x });
+  $('st-name').value = ''; $('st-amount').value = ''; $('st-memo').value = '';
+  renderLedger(); toast('정산을 넣었어요');
+};
 
 // ---------- 백업 ----------
 function download(name, text, type) {
