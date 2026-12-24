@@ -878,6 +878,21 @@ pull();
 
 // 인터넷이 없어도 열리도록 한 번 연 뒤에는 휴대폰에 저장해 둔다.
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+// 앱을 다시 열 때 새 버전이 올라와 있으면 저절로 새로고침 (오래 켜 둔 화면이 옛 버전으로 남지 않게)
+const APP_VERSION = 'exchange-ledger-v13';
+async function checkUpdate() {
+  if (location.protocol !== 'https:' || document.hidden) return;
+  try {
+    const t = await (await fetch('sw.js?ts=' + Date.now(), { cache: 'no-store' })).text();
+    const m = t.match(/exchange-ledger-v\d+/);
+    if (m && m[0] !== APP_VERSION && !sessionStorage.getItem('reloaded-' + m[0])) {
+      sessionStorage.setItem('reloaded-' + m[0], '1');
+      location.reload();
+    }
+  } catch {}
+}
+document.addEventListener('visibilitychange', checkUpdate);
+checkUpdate();
 </script>
 </body>
 </html>
